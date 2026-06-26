@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Viewer - Live Stream</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="container viewer">
+    <header>
+      <h1>📺 Watching Stream</h1>
+      <div class="status-bar">
+        <span id="liveBadge" class="badge hidden">LIVE</span>
+        <span id="streamStatus" class="stream-status">Connecting...</span>
+      </div>
+    </header>
+
+    <div class="main-content">
+      <div class="video-section">
+        <div class="video-container">
+          <video id="remoteVideo" class="hidden" autoplay playsinline></video>
+          <div id="videoPlaceholder" class="video-placeholder">
+            <span>📺</span>
+            <p>Waiting for stream...</p>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="goHome" class="btn btn-secondary">Leave Stream</button>
+        </div>
+      </div>
+
+      <div class="chat-section">
+        <h3>💬 Chat</h3>
+        <div id="chatMessages" class="chat-messages"></div>
+        <div class="chat-input">
+          <input type="text" id="chatInput" placeholder="Type a message..." maxlength="200">
+          <button id="sendMessage" class="btn btn-primary">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/chat.js"></script>
+  <script>
+    const socket = io();
+    const params = new URLSearchParams(window.location.search);
+    const roomId = params.get('room');
+    let peerConnection = null;
+    const username = 'Viewer-' + Math.random().toString(36).substring(2, 6);
+    let pendingCandidates = [];
+
+    const remoteVideo = document.getElementById('remoteVideo');
+    const videoPlaceholder = document.getElementById('videoPlaceholder');
+    const liveBadge = document.getElementById('liveBadge');
+    const streamStatus = document.getElementById('streamStatus');
+    const goHomeBtn = document.getElementById('goHome');
+
+    if (!roomId) {
+      alert('No room ID provided.');
+      window.location.href = '/';
+    }
+
+    const rtcConfig = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' }
+      ]
+    };
+
+    function setupPeerConnection(broadcasterId) {
+      peerConnection = new RTCPeerConnection(rtcConfig);
+      peerConnection.broadcasterId = broadcasterId;
+
+      peerConnection.ontrack = (event) => {
+        console.log('Got remote track:', event.track.kind);
+        if (event.streams && event.streams[0]) {
+          remoteVideo.srcObject = event.streams[0];
+          videoPlaceholder.classList.add('hidden');
+          remoteVideo.classList.remove('hidden');
+          streamStatus.textContent = 'Connected';
+          liveBadge.classList.remove('hidden');
+        }
+      };
+
+      peerConnection.onicecandidate = (event) => {
+        if (event.candidate) {
+          socket.emit('ice-candidate', {
+            candidate: event.candidate,
+            target: broadcasterId
+          });
+        }
+      };
+
+      peerConnection.onconnectionstatechange = () => {
+        console.log('Connection state:', peerConnection.connectionState);
+        if (peerConnection.connectionState === 'connected') {
+          streamStatus.textContent = 'Connected';
+        } else if (peerConnection.connectionState === 'disconnected' ||
+                   peerConnection.connectionState === 'failed') {
+          streamStatus.textContent = 'Disconnected';
+          liveBadge.classList.add('hidden');
+          addSystemMessage('Stream connection lost.');
+        }
+      };
+
+      peerConnection.oniceconnectionstatechange = () => {
+        console.log('ICE state:', peerConnection.iceConnectionState);
+      };
+
+      return peerConnection;
+    }
+
+    async function addPendingCandidates() {
+      if (peerConnection && peerConnection.remoteDescription) {
+        for (const candidate of pendingCandidates) {
+          try {
+            await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+          } catch (err) {
+            console.error('Error adding ICE candidate:', err);
+          }
+        }
+        pendingCandidates = [];
+      }
+    }
+
+    socket.on('offer', async (data) => {
+      console.log('Received offer from broadcaster:', data.broadcaster);
+      const pc = setupPeerConnection(data.broadcaster);
+
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        socket.emit('answer', {
+          sdp: answer,
+          broadcaster: data.broadcaster
+        });
+        await addPendingCandidates();
+      } catch (err) {
+        console.error('Error handling offer:', err);
+      }
+    });
+
+    socket.on('ice-candidate', async (data) => {
+      if (peerConnection && peerConnection.remoteDescription) {
+        try {
+          await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+        } catch (err) {
+          console.error('Error adding ICE candidate:', err);
+        }
+      } else {
+        pendingCandidates.push(data.candidate);
+      }
+    });
+
+    socket.on('stream-ended', () => {
+      streamStatus.textContent = 'Stream Ended';
+      liveBadge.classList.add('hidden');
+      remoteVideo.classList.add('hidden');
+      videoPlaceholder.classList.remove('hidden');
+      videoPlaceholder.innerHTML = '<span>📺</span><p>Stream has ended</p>';
+      addSystemMessage('The broadcaster has ended the stream.');
+    });
+
+    socket.on('stream-live', (data) => {
+      if (data.isLive) {
+        streamStatus.textContent = 'Live';
+        liveBadge.classList.remove('hidden');
+      } else {
+        streamStatus.textContent = 'Offline';
+        liveBadge.classList.add('hidden');
+      }
+    });
+
+    socket.on('connect', () => {
+      if (roomId) {
+        socket.emit('join-room', roomId, (response) => {
+          if (response.error) {
+            alert(response.error);
+            window.location.href = '/';
+          } else {
+            addSystemMessage('Connected to stream!');
+            streamStatus.textContent = 'Waiting for broadcaster...';
+          }
+        });
+      }
+    });
+
+    goHomeBtn.addEventListener('click', () => {
+      if (peerConnection) peerConnection.close();
+      window.location.href = '/';
+    });
+  </script>
+</body>
+</html>

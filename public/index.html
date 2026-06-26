@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Live Stream App</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🎥 Live Stream</h1>
+      <p>Broadcast or watch live streams</p>
+    </header>
+
+    <div class="options">
+      <div class="card">
+        <h2>Broadcast</h2>
+        <p>Share your camera with others</p>
+        <button id="startBroadcast" class="btn btn-primary">Start Broadcasting</button>
+      </div>
+
+      <div class="card">
+        <h2>Watch</h2>
+        <p>Join an existing stream</p>
+        <input type="text" id="roomInput" placeholder="Enter Room ID" maxlength="6">
+        <button id="joinStream" class="btn btn-secondary">Join Stream</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.getElementById('startBroadcast').addEventListener('click', () => {
+      window.location.href = '/broadcaster.html';
+    });
+
+    document.getElementById('joinStream').addEventListener('click', () => {
+      const roomId = document.getElementById('roomInput').value.trim();
+      if (roomId) {
+        window.location.href = `/viewer.html?room=${roomId}`;
+      } else {
+        alert('Please enter a room ID');
+      }
+    });
+
+    document.getElementById('roomInput').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') {
+        document.getElementById('joinStream').click();
+      }
+    });
+  </script>
+</body>
+</html>

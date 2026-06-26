@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Broadcaster - Live Stream</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="container broadcaster">
+    <header>
+      <h1>📡 Broadcasting</h1>
+      <div class="status-bar">
+        <span id="liveBadge" class="badge hidden">LIVE</span>
+        <span id="viewerCount" class="viewer-count">👁 0 viewers</span>
+      </div>
+    </header>
+
+    <div class="main-content">
+      <div class="video-section">
+        <div class="video-container">
+          <video id="localVideo" class="hidden" autoplay muted playsinline></video>
+          <div id="videoPlaceholder" class="video-placeholder">
+            <span>📹</span>
+            <p>Camera preview will appear here</p>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="toggleCamera" class="btn btn-icon" title="Toggle Camera">📷</button>
+          <button id="toggleMic" class="btn btn-icon" title="Toggle Microphone">🎤</button>
+          <button id="startStream" class="btn btn-primary">Start Stream</button>
+          <button id="stopStream" class="btn btn-danger hidden">Stop Stream</button>
+          <button id="goHome" class="btn btn-secondary">Home</button>
+        </div>
+
+        <div id="roomInfo" class="room-info hidden">
+          <p>Share this Room ID:</p>
+          <div class="room-id-display">
+            <span id="roomIdDisplay"></span>
+            <button id="copyRoomId" class="btn btn-icon" title="Copy Room ID">📋</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="chat-section">
+        <h3>💬 Chat</h3>
+        <div id="chatMessages" class="chat-messages"></div>
+        <div class="chat-input">
+          <input type="text" id="chatInput" placeholder="Type a message..." maxlength="200">
+          <button id="sendMessage" class="btn btn-primary">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/chat.js"></script>
+  <script src="/js/stream.js"></script>
+  <script>
+    const socket = io();
+    let roomId = null;
+    let localStream = null;
+    let isStreaming = false;
+    let cameraEnabled = true;
+    let micEnabled = true;
+
+    const localVideo = document.getElementById('localVideo');
+    const videoPlaceholder = document.getElementById('videoPlaceholder');
+    const startStreamBtn = document.getElementById('startStream');
+    const stopStreamBtn = document.getElementById('stopStream');
+    const toggleCameraBtn = document.getElementById('toggleCamera');
+    const toggleMicBtn = document.getElementById('toggleMic');
+    const roomInfo = document.getElementById('roomInfo');
+    const roomIdDisplay = document.getElementById('roomIdDisplay');
+    const copyRoomIdBtn = document.getElementById('copyRoomId');
+    const liveBadge = document.getElementById('liveBadge');
+    const viewerCountEl = document.getElementById('viewerCount');
+    const goHomeBtn = document.getElementById('goHome');
+
+    async function initCamera() {
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+          audio: true
+        });
+        localVideo.srcObject = localStream;
+        videoPlaceholder.classList.add('hidden');
+        localVideo.classList.remove('hidden');
+        return true;
+      } catch (err) {
+        console.error('Error accessing camera:', err);
+        alert('Could not access camera/microphone. Please grant permissions.');
+        return false;
+      }
+    }
+
+    function toggleCamera() {
+      if (localStream) {
+        const videoTrack = localStream.getVideoTracks()[0];
+        if (videoTrack) {
+          cameraEnabled = !cameraEnabled;
+          videoTrack.enabled = cameraEnabled;
+          toggleCameraBtn.textContent = cameraEnabled ? '📷' : '🚫';
+        }
+      }
+    }
+
+    function toggleMic() {
+      if (localStream) {
+        const audioTrack = localStream.getAudioTracks()[0];
+        if (audioTrack) {
+          micEnabled = !micEnabled;
+          audioTrack.enabled = micEnabled;
+          toggleMicBtn.textContent = micEnabled ? '🎤' : '🔇';
+        }
+      }
+    }
+
+    async function startStreaming() {
+      const ok = await initCamera();
+      if (!ok) return;
+
+      socket.emit('create-room', (response) => {
+        roomId = response.roomId;
+        roomIdDisplay.textContent = roomId;
+        roomInfo.classList.remove('hidden');
+        startStreamBtn.classList.add('hidden');
+        stopStreamBtn.classList.remove('hidden');
+        isStreaming = true;
+        socket.emit('broadcaster-ready', roomId);
+        liveBadge.classList.remove('hidden');
+        addSystemMessage('Stream started! Share the room ID.');
+      });
+    }
+
+    function stopStreaming() {
+      if (roomId) {
+        socket.emit('stop-stream', roomId);
+        isStreaming = false;
+        liveBadge.classList.add('hidden');
+        startStreamBtn.classList.remove('hidden');
+        stopStreamBtn.classList.add('hidden');
+        roomInfo.classList.add('hidden');
+        addSystemMessage('Stream stopped.');
+      }
+    }
+
+    copyRoomIdBtn.addEventListener('click', () => {
+      navigator.clipboard.writeText(roomId);
+      copyRoomIdBtn.textContent = '✓';
+      setTimeout(() => { copyRoomIdBtn.textContent = '📋'; }, 2000);
+    });
+
+    toggleCameraBtn.addEventListener('click', toggleCamera);
+    toggleMicBtn.addEventListener('click', toggleMic);
+    startStreamBtn.addEventListener('click', startStreaming);
+    stopStreamBtn.addEventListener('click', stopStreaming);
+    goHomeBtn.addEventListener('click', () => { window.location.href = '/'; });
+
+    socket.on('viewer-joined', (viewerId) => {
+      addSystemMessage('A viewer joined!');
+      setupViewerConnection(viewerId);
+    });
+
+    socket.on('viewer-left', () => {
+      addSystemMessage('A viewer left.');
+    });
+
+    socket.on('viewer-count', (count) => {
+      viewerCountEl.textContent = `👁 ${count} viewer${count !== 1 ? 's' : ''}`;
+    });
+
+    socket.on('answer', async (data) => {
+      const pc = viewerConnections.get(data.viewer);
+      if (pc) {
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        } catch (err) {
+          console.error('Error setting answer:', err);
+        }
+      }
+    });
+
+    socket.on('ice-candidate', async (data) => {
+      const pc = viewerConnections.get(data.sender);
+      if (pc) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+        } catch (err) {
+          console.error('Error adding ICE candidate:', err);
+        }
+      }
+    });
+  </script>
+</body>
+</html>
